@@ -178,6 +178,7 @@ int main(int argc, char **argv)
 {
 	static char errbuf[PCAP_ERRBUF_SIZE];
 	struct bpf_program fp;
+	int ret = 1;
 
 	if (argc != 2) {
 		fprintf(stderr, "Usage: %s <interface>\n", argv[0]);
@@ -190,8 +191,17 @@ int main(int argc, char **argv)
 			return 1;
 	}
 
-	pcap_compile(pcap, &fp, "port "APMGR_PORT_STR, 1, PCAP_NETMASK_UNKNOWN);
-	pcap_setfilter(pcap, &fp);
+	if (pcap_compile(pcap, &fp, "port "APMGR_PORT_STR, 1, PCAP_NETMASK_UNKNOWN) < 0) {
+		fprintf(stderr, "Failed to compile filter: %s\n", pcap_geterr(pcap));
+		goto out;
+	}
+
+	if (pcap_setfilter(pcap, &fp) < 0) {
+		fprintf(stderr, "Failed to set filter: %s\n", pcap_geterr(pcap));
+		pcap_freecode(&fp);
+		goto out;
+	}
+	pcap_freecode(&fp);
 
 	switch (pcap_datalink(pcap)) {
 	case DLT_EN10MB:
@@ -202,11 +212,16 @@ int main(int argc, char **argv)
 		break;
 	default:
 		fprintf(stderr, "Invalid link type\n");
-		return -1;
+		goto out;
 	}
 
-	pcap_loop(pcap, 0, recv_packet, NULL);
-	pcap_close(pcap);
+	if (pcap_loop(pcap, 0, recv_packet, NULL) == PCAP_ERROR) {
+		fprintf(stderr, "Failed to capture packets: %s\n", pcap_geterr(pcap));
+		goto out;
+	}
 
-	return 0;
+	ret = 0;
+out:
+	pcap_close(pcap);
+	return ret;
 }
