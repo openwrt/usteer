@@ -30,6 +30,13 @@ calls: no MTU query before socket registration or after removal, valid
 descriptor 0 and a controlled MTU query failure. The initial periodic send
 is started only after socket initialization.
 
+`remote-message-size` covers the optional size callback. With it the splitter
+packs chunks against the encoded size instead of the plain blob, so an
+encoding that shrinks the message yields fewer, fuller datagrams; without it
+the packing is bit-for-bit the plain one. The tests also check that no chunk
+exceeds the wire limit, that an encoding which does not help leaves the
+packing unchanged, and that no station is dropped or duplicated at any limit.
+
 ## Protocol and limitations
 
 Splitting uses only existing message fields. Each chunk contains the same

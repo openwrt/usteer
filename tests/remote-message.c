@@ -167,7 +167,7 @@ static void test_udp(int family)
 	assert(!setsockopt(udp_rx, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)));
 	make_message(150, 16);
 	reset(1200);
-	assert(!usteer_message_send(input.head, cap, udp_emit, &input));
+	assert(!usteer_message_send(input.head, cap, udp_emit, NULL, &input));
 	for (n = 0; n < 2; n++)
 		for (i = 0; i < 150; i++)
 			assert(seen[n][i] == 1);
@@ -194,10 +194,10 @@ int main(void)
 	make_message(1, 0);
 	reset(blob_pad_len(input.head));
 	expect_identical = true;
-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
+	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
 	assert(emitted == 1);
 	reset(blob_pad_len(input.head) - 1);
-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
+	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
 	assert(emitted > 1);
 
 	make_message(150, 16);
@@ -206,7 +206,7 @@ int main(void)
 	memcpy(original, input.head, blob_pad_len(input.head));
 	for (limit = 200; limit <= 1200; limit++) {
 		reset(limit);
-		assert(!usteer_message_send(input.head, cap, receive_message, &input));
+		assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
 		assert(!memcmp(original, input.head, blob_pad_len(input.head)));
 		for (n = 0; n < 3; n++) {
 			assert(nodes_seen[n]);
@@ -217,29 +217,29 @@ int main(void)
 	free(original);
 	reset(1200);
 	fail_at = 2;
-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EIO);
+	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EIO);
 	assert(emitted == 2);
 
 	/* Metadata and individual records cannot be truncated to fit. */
 	for (limit = 0; limit < 100; limit++) {
 		reset(limit);
-		ret = usteer_message_send(input.head, cap, receive_message, &input);
+		ret = usteer_message_send(input.head, cap, receive_message, NULL, &input);
 		assert(ret == -EMSGSIZE && !emitted);
 	}
 	make_message(1, 1400);
 	reset(1200);
-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EMSGSIZE);
+	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EMSGSIZE);
 	assert(!emitted);
 	station_extra = 1400;
 	make_message(1, 0);
 	reset(1200);
-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EMSGSIZE);
+	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EMSGSIZE);
 	assert(!emitted);
 	station_extra = 0;
 
 	make_message(0, 0);
 	reset(200);
-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
+	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
 	assert(nodes_seen[0] && nodes_seen[1] && nodes_seen[2]);
 
 	/* A host-only update remains a complete, valid old-format message. */
@@ -250,10 +250,10 @@ int main(void)
 	blob_put(&input, APMSG_NODES, NULL, 0);
 	reset(1200);
 	expect_identical = true;
-	assert(!usteer_message_send(input.head, cap, receive_message, &input));
+	assert(!usteer_message_send(input.head, cap, receive_message, NULL, &input));
 	assert(emitted == 1);
 	reset(20);
-	assert(usteer_message_send(input.head, cap, receive_message, &input) == -EMSGSIZE);
+	assert(usteer_message_send(input.head, cap, receive_message, NULL, &input) == -EMSGSIZE);
 	assert(!emitted);
 
 	test_udp(AF_INET);
