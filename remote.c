@@ -675,6 +675,21 @@ static void interface_send_msg(struct interface *iface, struct blob_attr *data)
 		}
 	}
 
+	/*
+	 * Splitting bounds the update to MTU-safe datagrams, which removes IP
+	 * fragmentation. It is off by default: the splitter repeats the host and
+	 * node metadata in every chunk, so a network whose updates are large
+	 * enough to split pays more bytes than fragmentation ever cost. Enable
+	 * it on networks that actually suffer from fragmented broadcasts.
+	 */
+	if (!config.remote_chunking) {
+		ret = interface_emit_msg(data, iface);
+		if (ret)
+			MSG(FATAL, "Cannot send remote update on %s: %s\n",
+			    interface_name(iface), strerror(-ret));
+		return;
+	}
+
 	ret = usteer_message_send(data, limit, interface_emit_msg,
 				  config.remote_compression != COMPRESS_NONE ?
 					  interface_wire_size : NULL,

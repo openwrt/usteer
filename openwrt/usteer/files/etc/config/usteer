@@ -67,6 +67,14 @@ config usteer
 	# so only enable this once every AP understands it.
 	#option remote_compression 'none'
 
+	# Split state updates into MTU-safe datagrams (0/1).
+	# Removes IP fragmentation of the broadcast, but each chunk repeats the
+	# host and node metadata, so a network whose updates are large enough to
+	# split may end up sending MORE bytes than fragmentation cost.
+	# Measure before enabling: only worth it when fragments are a real
+	# problem (clients with reassembly timeouts, APs on a lossy uplink).
+	#option remote_chunking 0
+
 	# Allow rejecting assoc requests for steering purposes (0/1)
 	#option assoc_steering 0
 

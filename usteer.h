@@ -179,6 +179,7 @@ struct usteer_config {
 	uint32_t remote_update_interval;
 	uint32_t remote_node_timeout;
 	uint8_t remote_compression;
+	bool remote_chunking;
 
 	uint32_t aggressiveness;
 	struct blob_attr *aggressiveness_mac_list;
