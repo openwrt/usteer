@@ -189,6 +189,7 @@ struct cfg_item {
 	_cfg(U32, link_measurement_interval), \
 	_cfg(ARRAY_CB, interfaces), \
 	_cfg(STRING_CB, node_up_script), \
+	_cfg(STRING_CB, remote_compression), \
 	_cfg(ARRAY_CB, event_log_types), \
 	_cfg(ARRAY_CB, ssid_list)
 

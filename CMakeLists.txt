@@ -24,7 +24,7 @@ IF(NOT HAVE_PCAP_H)
 	MESSAGE(FATAL_ERROR "pcap/pcap.h is not found")
 ENDIF()
 
-SET(SOURCES main.c local_node.c node.c sta.c policy.c ubus.c remote.c remote-message.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c)
+SET(SOURCES main.c local_node.c node.c sta.c policy.c ubus.c remote.c remote-message.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c compress.c)
 
 IF(NL_CFLAGS)
 	ADD_DEFINITIONS(${NL_CFLAGS})
@@ -38,7 +38,7 @@ ADD_EXECUTABLE(usteerd ${SOURCES})
 ADD_EXECUTABLE(fakeap fakeap.c timeout.c)
 
 TARGET_LINK_LIBRARIES(usteerd ubox ubus blobmsg_json
-			${LIBS_EXTRA} ${libjson} ${NL_LIBS})
+			${LIBS_EXTRA} ${libjson} ${NL_LIBS} ${CMAKE_DL_LIBS})
 TARGET_LINK_LIBRARIES(fakeap ubox ubus)
 
 ADD_EXECUTABLE(ap-monitor monitor.c parse.c)
@@ -52,7 +52,7 @@ IF(BUILD_TESTING)
   TARGET_COMPILE_OPTIONS(test-remote-message PRIVATE -UNDEBUG)
   TARGET_LINK_LIBRARIES(test-remote-message ubox)
   ADD_TEST(NAME remote-message COMMAND test-remote-message)
-  ADD_EXECUTABLE(test-remote-socket tests/remote-socket.c remote-message.c)
+  ADD_EXECUTABLE(test-remote-socket tests/remote-socket.c remote-message.c compress.c)
   TARGET_INCLUDE_DIRECTORIES(test-remote-socket PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   TARGET_COMPILE_OPTIONS(test-remote-socket PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
   SET_TARGET_PROPERTIES(test-remote-socket PROPERTIES LINK_FLAGS "-Wl,--gc-sections")

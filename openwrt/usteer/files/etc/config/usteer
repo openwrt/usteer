@@ -55,6 +55,18 @@ config usteer
 	# Number of remote update intervals after which a remote-node is deleted
 	#option remote_node_timeout 10
 
+	# Compress state updates sent to other APs
+	# none = plain blob, understood by every usteer version (default)
+	# zlib = requires the 'zlib' package
+	# zstd = requires the 'libzstd' package, best ratio
+	# auto = zstd if installed, else zlib, else none
+	#        Every AP must be able to decode what this node picks,
+	#        otherwise its updates are dropped: use it only when the
+	#        whole fleet has the same codec libraries.
+	# Peers running an unpatched usteer silently ignore compressed updates,
+	# so only enable this once every AP understands it.
+	#option remote_compression 'none'
+
 	# Allow rejecting assoc requests for steering purposes (0/1)
 	#option assoc_steering 0
 

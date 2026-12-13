@@ -35,6 +35,7 @@
 #include "remote.h"
 #include "remote-message.h"
 #include "node.h"
+#include "compress.h"
 
 static uint32_t local_id;
 static struct uloop_fd remote_fd = { .fd = -1 };
@@ -311,14 +312,43 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 static void
 interface_recv_msg(struct interface *iface, char *addr_str, void *buf, int len)
 {
+	static char decomp_buf[APMGR_BUFLEN];
 	struct usteer_remote_host *host;
 	struct blob_attr *data = buf;
 	struct apmsg msg;
 	struct blob_attr *cur;
+	enum compress_codec codec;
 	int rem;
 
 	if (config.local_mode)
 		return;
+
+	/*
+	 * Compressed updates carry their own framing, so the format can be
+	 * told apart from a legacy blob without any extra header. A peer
+	 * running unpatched usteer never reaches this point with a
+	 * compressed payload: blob_pad_len() of the first four bytes does
+	 * not match the UDP length and the datagram is dropped below.
+	 */
+	codec = compress_detect(buf, len);
+	if (codec != COMPRESS_NONE) {
+		int dlen;
+
+		dlen = compress_decode(codec, buf, len, decomp_buf,
+				       sizeof(decomp_buf));
+		if (dlen < 0) {
+			MSG(DEBUG, "Failed to decompress %s message (%d bytes)\n",
+			    compress_codec_name(codec), len);
+			return;
+		}
+
+		MSG(DEBUG, "Decompressed %s message: %d -> %d bytes\n",
+		    compress_codec_name(codec), len, dlen);
+
+		buf = decomp_buf;
+		len = dlen;
+		data = buf;
+	}
 
 	if (blob_pad_len(data) != len) {
 		MSG(DEBUG, "Invalid message length (header: %d, real: %d)\n", blob_pad_len(data), len);
@@ -487,7 +517,46 @@ static void interface_recv_v6(struct uloop_fd *u, unsigned int events){
 	} while (1);
 }
 
-static int interface_send_msg_v4(struct interface *iface, struct blob_attr *data)
+/*
+ * Encode the update blob for the wire. Returns the payload to send and
+ * stores its length in *out_len. When compression is disabled, not
+ * negotiated yet, or not beneficial, the original blob is returned
+ * unchanged so that unpatched peers keep understanding it.
+ */
+static void *
+interface_encode_payload(struct blob_attr *data, size_t *out_len)
+{
+	static char comp_buf[APMGR_BUFLEN];
+	size_t len = blob_pad_len(data);
+	enum compress_codec codec = config.remote_compression;
+	int clen;
+
+	*out_len = len;
+
+	if (codec == COMPRESS_NONE)
+		return data;
+
+	if (!compress_codec_available(codec))
+		return data;
+
+	clen = compress_encode(codec, data, len, comp_buf, sizeof(comp_buf));
+	if (clen < 0)
+		return data;
+
+	/*
+	 * Only use the compressed form when it saves space: tiny blobs can
+	 * grow slightly. No MTU check: if both forms fragment, the
+	 * compressed one still needs fewer frames, so it is used anyway.
+	 */
+	if ((size_t)clen >= len)
+		return data;
+
+	*out_len = clen;
+
+	return comp_buf;
+}
+
+static int interface_send_raw_v4(struct interface *iface, void *payload, size_t len)
 {
 	static size_t cmsg_data[( CMSG_SPACE(sizeof(struct in_pktinfo)) / sizeof(size_t)) + 1];
 	static struct sockaddr_in a;
@@ -516,8 +585,8 @@ static int interface_send_msg_v4(struct interface *iface, struct blob_attr *data
 	pkti = (struct in_pktinfo *) CMSG_DATA(cmsg);
 	pkti->ipi_ifindex = iface->ifindex;
 
-	iov.iov_base = data;
-	iov.iov_len = blob_pad_len(data);
+	iov.iov_base = payload;
+	iov.iov_len = len;
 
 	if (sendmsg(remote_fd.fd, &m, 0) < 0)
 		return -errno;
@@ -525,7 +594,7 @@ static int interface_send_msg_v4(struct interface *iface, struct blob_attr *data
 }
 
 
-static int interface_send_msg_v6(struct interface *iface, struct blob_attr *data) {
+static int interface_send_raw_v6(struct interface *iface, void *payload, size_t len) {
 	static struct sockaddr_in6 groupSock = {};
 
 	groupSock.sin6_family = AF_INET6;
@@ -534,7 +603,7 @@ static int interface_send_msg_v6(struct interface *iface, struct blob_attr *data
 
 	setsockopt(remote_fd.fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &iface->ifindex, sizeof(iface->ifindex));
 
-	if (sendto(remote_fd.fd, data, blob_pad_len(data), 0, (const struct sockaddr *)&groupSock, sizeof(groupSock)) < 0)
+	if (sendto(remote_fd.fd, payload, len, 0, (const struct sockaddr *)&groupSock, sizeof(groupSock)) < 0)
 		return -errno;
 	return 0;
 }
@@ -542,12 +611,13 @@ static int interface_send_msg_v6(struct interface *iface, struct blob_attr *data
 static int interface_emit_msg(struct blob_attr *data, void *priv)
 {
 	struct interface *iface = priv;
+	size_t len;
+	void *payload = interface_encode_payload(data, &len);
 
-	if (config.ipv6) {
-		return interface_send_msg_v6(iface, data);
-	} else {
-		return interface_send_msg_v4(iface, data);
-	}
+	if (config.ipv6)
+		return interface_send_raw_v6(iface, payload, len);
+
+	return interface_send_raw_v4(iface, payload, len);
 }
 
 static void interface_send_msg(struct interface *iface, struct blob_attr *data)
@@ -567,6 +637,28 @@ static void interface_send_msg(struct interface *iface, struct blob_attr *data)
 	}
 	limit = usteer_message_payload_limit(ifr.ifr_mtu > 0 ? ifr.ifr_mtu : 0,
 					    config.ipv6);
+
+	/*
+	 * Compression runs before splitting, never after: a compressed stream
+	 * cannot be cut on record boundaries, only the blob can. So try the
+	 * whole update first. If it still fits after compression, one datagram
+	 * replaces the many the splitter would produce.
+	 */
+	if (config.remote_compression != COMPRESS_NONE) {
+		size_t clen;
+		void *cpayload = interface_encode_payload(data, &clen);
+
+		if (clen < blob_pad_len(data) && clen <= limit) {
+			ret = config.ipv6
+				? interface_send_raw_v6(iface, cpayload, clen)
+				: interface_send_raw_v4(iface, cpayload, clen);
+			if (ret)
+				MSG(FATAL, "Cannot send remote update on %s: %s\n",
+				    interface_name(iface), strerror(-ret));
+			return;
+		}
+	}
+
 	ret = usteer_message_send(data, limit, interface_emit_msg, iface);
 	if (ret)
 		MSG(FATAL, "Cannot send remote update on %s (payload limit %zu): %s\n",
