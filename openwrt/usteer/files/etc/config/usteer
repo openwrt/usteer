@@ -67,13 +67,27 @@ config usteer
 	# so only enable this once every AP understands it.
 	#option remote_compression 'none'
 
-	# Split state updates into MTU-safe datagrams (0/1).
-	# Removes IP fragmentation of the broadcast, but each chunk repeats the
-	# host and node metadata, so a network whose updates are large enough to
-	# split may end up sending MORE bytes than fragmentation cost.
-	# Measure before enabling: only worth it when fragments are a real
-	# problem (clients with reassembly timeouts, APs on a lossy uplink).
-	#option remote_chunking 0
+	# What to do when an update does not fit one packet (IP fragmentation).
+	# Costs measured on a 19-AP fleet at ~2 updates/s per AP.
+	#
+	# off    - do not split. Cheapest by far, but 34% of datagrams come out
+	#          fragmented: lose one fragment and the whole update is gone.
+	#          Works with every usteer version.        ~390 kbit/s
+	#
+	# stream - compress, then split the COMPRESSED stream, tagging each piece
+	#          and reassembling on arrival. No fragmentation, +5% traffic.
+	#          Requires this patch on EVERY AP.        ~410 kbit/s
+	#
+	# blob   - split the RAW blob on station boundaries (upstream PR #25).
+	#          No fragmentation, but the host and node metadata are repeated
+	#          in every piece, so it costs roughly twice as much as stream.
+	#          Its one advantage: every piece is a valid message of the OLD
+	#          format, so unpatched APs understand it. Use it while rolling
+	#          this out across a mixed fleet.        ~790 kbit/s
+	#
+	# Warning: compressed or streamed updates are silently dropped by APs
+	# running an unpatched usteer. Only enable them once every AP is patched.
+	#option remote_chunking 'off'
 
 	# Allow rejecting assoc requests for steering purposes (0/1)
 	#option assoc_steering 0

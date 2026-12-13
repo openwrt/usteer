@@ -74,15 +74,35 @@ int main(void)
 	remote_fd.fd = 0;
 	interface_send_msg(&iface, buf.head);
 	assert(!mtu_queries && !sends && !errors);
+	/*
+	 * Chunking off is the default and needs no payload limit: a plain update
+	 * is one datagram, so the MTU is never read and a failing SIOCGIFMTU
+	 * cannot lose it. That is why the ioctl is not allowed on this path.
+	 */
 	remote_fd.registered = true;
 	interface_send_msg(&iface, buf.head);
-	assert(mtu_queries == 1 && sends == 1 && !errors);
+	assert(mtu_queries == 0 && sends == 1 && !errors);
 	fail_mtu = true;
 	interface_send_msg(&iface, buf.head);
-	assert(mtu_queries == 2 && sends == 1 && errors == 1);
+	assert(mtu_queries == 0 && sends == 2 && !errors);
+
+	/* The splitting modes do need the limit, so they ask for the MTU. */
+	config.remote_chunking = CHUNKING_BLOB;
+	fail_mtu = false;
+	interface_send_msg(&iface, buf.head);
+	assert(mtu_queries == 1 && sends == 3 && !errors);
+
+	/*
+	 * A failed SIOCGIFMTU falls back to 1500 instead of dropping the update:
+	 * the send still happens, only the debug line is logged.
+	 */
+	fail_mtu = true;
+	interface_send_msg(&iface, buf.head);
+	assert(mtu_queries == 2 && sends == 4 && errors == 1);
+
 	remote_fd.registered = false;
 	interface_send_msg(&iface, buf.head);
-	assert(mtu_queries == 2 && sends == 1 && errors == 1);
+	assert(mtu_queries == 2 && sends == 4 && errors == 1);
 	blob_buf_free(&buf);
 	puts("remote-socket: all tests passed");
 	return 0;
