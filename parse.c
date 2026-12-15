@@ -30,7 +30,9 @@ bool parse_apmsg(struct apmsg *msg, struct blob_attr *data)
 	};
 	struct blob_attr *tb[__APMSG_MAX];
 
-	blob_parse(data, tb, policy, __APMSG_MAX);
+	if (!blob_parse_untrusted(data, blob_raw_len(data), tb, policy, __APMSG_MAX))
+		return false;
+
 	if (!tb[APMSG_ID] || !tb[APMSG_SEQ] || !tb[APMSG_NODES])
 		return false;
 
@@ -55,6 +57,7 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 {
 	static const struct blob_attr_info policy[__APMSG_NODE_MAX] = {
 		[APMSG_NODE_NAME] = { .type = BLOB_ATTR_STRING },
+		[APMSG_NODE_SSID] = { .type = BLOB_ATTR_STRING },
 		[APMSG_NODE_BSSID] = { .type = BLOB_ATTR_BINARY },
 		[APMSG_NODE_FREQ] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_N_ASSOC] = { .type = BLOB_ATTR_INT32 },
@@ -70,7 +73,9 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 	struct blob_attr *tb[__APMSG_NODE_MAX];
 	struct blob_attr *cur;
 
-	blob_parse(data, tb, policy, __APMSG_NODE_MAX);
+	if (!blob_parse_untrusted(data, blob_raw_len(data), tb, policy, __APMSG_NODE_MAX))
+		return false;
+
 	if (!tb[APMSG_NODE_NAME] ||
 	    !tb[APMSG_NODE_BSSID] ||
 	    blob_len(tb[APMSG_NODE_BSSID]) != 6 ||
@@ -135,7 +140,9 @@ bool parse_apmsg_sta(struct apmsg_sta *msg, struct blob_attr *data)
 	};
 	struct blob_attr *tb[__APMSG_STA_MAX];
 
-	blob_parse(data, tb, policy, __APMSG_STA_MAX);
+	if (!blob_parse_untrusted(data, blob_raw_len(data), tb, policy, __APMSG_STA_MAX))
+		return false;
+
 	if (!tb[APMSG_STA_ADDR] ||
 	    !tb[APMSG_STA_SIGNAL] ||
 	    !tb[APMSG_STA_SEEN] ||
