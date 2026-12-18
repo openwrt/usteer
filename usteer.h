@@ -151,6 +151,8 @@ struct usteer_node_handler {
 		    void *, void (*cb)(void *priv, struct usteer_scan_result *r));
 };
 
+enum compress_codec;
+
 struct usteer_config {
 	bool syslog;
 	uint32_t debug_level;
@@ -176,6 +178,8 @@ struct usteer_config {
 
 	uint32_t remote_update_interval;
 	uint32_t remote_node_timeout;
+	uint8_t remote_compression;
+	uint8_t remote_chunking;
 
 	uint32_t aggressiveness;
 	struct blob_attr *aggressiveness_mac_list;
@@ -398,6 +402,11 @@ void config_set_node_up_script(struct blob_attr *data);
 void config_get_node_up_script(struct blob_buf *buf);
 
 void config_set_ssid_list(struct blob_attr *data);
+
+void config_set_remote_compression(struct blob_attr *data);
+void config_set_remote_chunking(struct blob_attr *data);
+void config_get_remote_compression(struct blob_buf *buf);
+void config_get_remote_chunking(struct blob_buf *buf);
 void config_get_ssid_list(struct blob_buf *buf);
 
 void config_set_aggressiveness_mac_list(struct blob_attr *data);
