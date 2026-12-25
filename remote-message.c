@@ -1,0 +1,169 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "remote-message.h"
+#include "remote.h"
+
+size_t usteer_message_payload_limit(unsigned int mtu, bool ipv6)
+{
+	unsigned int overhead = ipv6 ? 48 : 28;
+
+	if (mtu <= overhead)
+		return 0;
+
+	return mtu - overhead < USTEER_REMOTE_MAX_PAYLOAD ?
+		mtu - overhead : USTEER_REMOTE_MAX_PAYLOAD;
+}
+
+/* The input is a locally constructed message, not an untrusted receive buffer. */
+static struct blob_attr *message_field(struct blob_attr *data, unsigned int id)
+{
+	struct blob_attr *cur;
+	int rem;
+
+	blob_for_each_attr(cur, data, rem)
+		if (blob_id(cur) == id)
+			return cur;
+
+	return NULL;
+}
+
+static size_t metadata_size(struct blob_attr *data, unsigned int skip)
+{
+	struct blob_attr *cur;
+	size_t len = sizeof(*data);
+	int rem;
+
+	blob_for_each_attr(cur, data, rem)
+		if (blob_id(cur) != skip)
+			len += blob_pad_len(cur);
+
+	return len;
+}
+
+static size_t copy_metadata(char *out, struct blob_attr *data, unsigned int skip)
+{
+	struct blob_attr *cur;
+	size_t len = sizeof(*data);
+	int rem;
+
+	memcpy(out, data, sizeof(*data));
+	blob_for_each_attr(cur, data, rem) {
+		if (blob_id(cur) == skip)
+			continue;
+		memcpy(out + len, cur, blob_pad_len(cur));
+		len += blob_pad_len(cur);
+	}
+
+	return len;
+}
+
+static int emit_chunk(char *out, size_t len, size_t nodes,
+		      usteer_message_emit emit, void *priv)
+{
+	blob_set_raw_len((struct blob_attr *)out, len);
+	blob_set_raw_len((struct blob_attr *)(out + nodes), len - nodes);
+	return emit((struct blob_attr *)out, priv);
+}
+
+static void finish_node(char *out, size_t len, size_t node, size_t stations)
+{
+	blob_set_raw_len((struct blob_attr *)(out + node), len - node);
+	blob_set_raw_len((struct blob_attr *)(out + stations), len - stations);
+}
+
+/* Check all indivisible records before emitting any part of this node. */
+static bool node_can_split(struct blob_attr *node, struct blob_attr *stations, size_t room)
+{
+	size_t overhead = metadata_size(node, APMSG_NODE_STATIONS) + sizeof(*stations);
+	struct blob_attr *sta;
+	int rem;
+
+	if (overhead > room)
+		return false;
+
+	blob_for_each_attr(sta, stations, rem)
+		if (blob_pad_len(sta) > room - overhead)
+			return false;
+
+	return true;
+}
+
+int usteer_message_send(struct blob_attr *data, size_t limit,
+			usteer_message_emit emit, void *priv)
+{
+	struct blob_attr *nodes, *node, *stations, *sta;
+	size_t top_len, overhead, nodes_off, sta_off, len;
+	int rem, sta_rem, ret = -EMSGSIZE, skipped = 0;
+	char *out;
+
+	if (blob_pad_len(data) <= limit)
+		return emit(data, priv);
+
+	nodes = message_field(data, APMSG_NODES);
+	if (!nodes)
+		return -EINVAL;
+
+	top_len = metadata_size(data, APMSG_NODES) + sizeof(*nodes);
+	if (top_len > limit)
+		return -EMSGSIZE;
+
+	out = malloc(limit);
+	if (!out)
+		return -ENOMEM;
+
+	nodes_off = copy_metadata(out, data, APMSG_NODES);
+	memcpy(out + nodes_off, nodes, sizeof(*nodes));
+	len = top_len;
+	blob_for_each_attr(node, nodes, rem) {
+		stations = message_field(node, APMSG_NODE_STATIONS);
+		if (!stations) {
+			ret = -EINVAL;
+			goto out;
+		}
+		if (blob_pad_len(node) > limit - top_len &&
+		    !node_can_split(node, stations, limit - top_len)) {
+			skipped++;
+			continue;
+		}
+
+		/* Keep whole nodes together whenever possible. */
+		if (len > top_len && blob_pad_len(node) > limit - len) {
+			ret = emit_chunk(out, len, nodes_off, emit, priv);
+			if (ret)
+				goto out;
+			len = top_len;
+		}
+		if (blob_pad_len(node) <= limit - len) {
+			memcpy(out + len, node, blob_pad_len(node));
+			len += blob_pad_len(node);
+			continue;
+		}
+
+		/* Split only at station boundaries. Keep the final batch open. */
+		sta_off = top_len + copy_metadata(out + top_len, node, APMSG_NODE_STATIONS);
+		memcpy(out + sta_off, stations, sizeof(*stations));
+		overhead = sta_off + sizeof(*stations);
+		len = overhead;
+
+		blob_for_each_attr(sta, stations, sta_rem) {
+			if (blob_pad_len(sta) > limit - len) {
+				finish_node(out, len, top_len, sta_off);
+				ret = emit_chunk(out, len, nodes_off, emit, priv);
+				if (ret)
+					goto out;
+				len = overhead;
+			}
+			memcpy(out + len, sta, blob_pad_len(sta));
+			len += blob_pad_len(sta);
+		}
+		finish_node(out, len, top_len, sta_off);
+	}
+	if (len > top_len)
+		ret = emit_chunk(out, len, nodes_off, emit, priv);
+out:
+	free(out);
+	return ret ? ret : skipped;
+}
