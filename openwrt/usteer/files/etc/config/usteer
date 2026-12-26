@@ -55,6 +55,27 @@ config usteer
 	# Number of remote update intervals after which a remote-node is deleted
 	#option remote_node_timeout 10
 
+	# Compress state updates sent to other APs.
+	# none = plain blob, understood by every usteer version (default)
+	# zlib = zlib stream, needs libz on every AP that receives these updates
+	# zstd = zstd frame, needs libzstd on every AP that receives them, best ratio
+	# auto = zstd if libzstd is available, otherwise zlib, otherwise none;
+	#        the codec it settled on is logged, and every peer must be able
+	#        to decode it or the update is dropped
+	# A peer that cannot decode the codec drops the update silently.
+	#option remote_compression 'none'
+
+	# How an update that does not fit one datagram is sent.
+	# blob = split it into MTU-safe datagrams, each a complete message in the
+	#        existing format, so every usteer version can read it (default);
+	#        the host and node metadata are repeated in every piece
+	# off = send it as one datagram, as usteer did before the splitter
+	#        existed; it may be IP-fragmented
+	# stream = compress the update, then split the compressed bytes into
+	#        pieces that the peer reassembles; metadata is carried once, and
+	#        every peer must support this to read the update
+	#option remote_chunking 'blob'
+
 	# Allow rejecting assoc requests for steering purposes (0/1)
 	#option assoc_steering 0
 
