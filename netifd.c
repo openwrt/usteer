@@ -96,10 +96,18 @@ netifd_status_cb(struct ubus_request *req, int type, struct blob_attr *msg)
 	int rem;
 
 	ln = container_of(req, struct usteer_local_node, netifd.req);
-	ln->netifd.req_pending = false;
 
 	blobmsg_for_each_attr(cur, msg, rem)
 		netifd_parse_radio(ln, cur);
+}
+
+static void
+netifd_complete_cb(struct ubus_request *req, int ret)
+{
+	struct usteer_local_node *ln;
+
+	ln = container_of(req, struct usteer_local_node, netifd.req);
+	ln->netifd.req_pending = false;
 }
 
 static void netifd_update_node(struct usteer_node *node)
@@ -111,15 +119,20 @@ static void netifd_update_node(struct usteer_node *node)
 	if (ln->netifd.status_complete)
 		return;
 
-	if (ln->netifd.req_pending)
+	if (ln->netifd.req_pending) {
 		ubus_abort_request(ubus_ctx, &ln->netifd.req);
+		ln->netifd.req_pending = false;
+	}
 
 	if (ubus_lookup_id(ubus_ctx, "network.wireless", &id))
 		return;
 
 	blob_buf_init(&b, 0);
-	ubus_invoke_async(ubus_ctx, id, "status", b.head, &ln->netifd.req);
+	if (ubus_invoke_async(ubus_ctx, id, "status", b.head, &ln->netifd.req))
+		return;
+
 	ln->netifd.req.data_cb = netifd_status_cb;
+	ln->netifd.req.complete_cb = netifd_complete_cb;
 	ubus_complete_request_async(ubus_ctx, &ln->netifd.req);
 	ln->netifd.req_pending = true;
 }
